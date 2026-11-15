@@ -2,7 +2,7 @@ return {
   "folke/which-key.nvim",
   event = "VeryLazy",
   dependencies = {
-    { "nvim-mini/mini.icons", version = false },
+    "nvim-mini/mini.icons",
   },
   init = function()
     vim.o.timeout = true
