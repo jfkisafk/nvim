@@ -9,23 +9,23 @@ return {
 
       vim.fn.sign_define(
         "DapBreakpoint",
-        { text = "󰀘 ", texthl = "DiagnosticSignError", linehl = "", numhl = "DiagnosticSignError" }
+        { text = "󰊠 ", texthl = "DiagnosticSignError", linehl = "", numhl = "DiagnosticSignError" }
       )
       vim.fn.sign_define(
         "DapBreakpointRejected",
-        { text = "󰀘 ", texthl = "DiagnosticSignWarn", linehl = "", numhl = "DiagnosticSignWarn" }
+        { text = "󰊠 ", texthl = "DiagnosticSignWarn", linehl = "", numhl = "DiagnosticSignWarn" }
       )
       vim.fn.sign_define(
         "DapConditionalBreakpoint",
-        { text = "󰀘 ", texthl = "DiagnosticSignHint", linehl = "", numhl = "DiagnosticSignHint" }
+        { text = "󰊠 ", texthl = "DiagnosticSignHint", linehl = "", numhl = "DiagnosticSignHint" }
       )
       vim.fn.sign_define(
         "DapLogPoint",
-        { text = "󰀘 ", texthl = "DiagnosticSignInfo", linehl = "", numhl = "DiagnosticSignInfo" }
+        { text = "󰊠 ", texthl = "DiagnosticSignInfo", linehl = "", numhl = "DiagnosticSignInfo" }
       )
       vim.fn.sign_define(
         "DapStopped",
-        { text = " ", texthl = "DiagnosticSignHint", linehl = "Visual", numhl = "DiagnosticSignHint" }
+        { text = "󰊠 ", texthl = "DiagnosticSignHint", linehl = "Visual", numhl = "DiagnosticSignHint" }
       )
 
       dap.adapters.coreclr = {
@@ -101,7 +101,7 @@ return {
           base_sections = {
             threads = { label = "" },
             exceptions = { label = "󰈸" },
-            breakpoints = { label = "󰀘 " },
+            breakpoints = { label = "󰊠 " },
             watches = { label = " " },
             scopes = { label = " " },
             repl = { label = " " },

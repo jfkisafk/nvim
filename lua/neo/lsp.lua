@@ -61,10 +61,10 @@ vim.diagnostic.config({
   signs = {
     severity = { min = severity.WARN },
     text = {
-      [severity.ERROR] = " ",
-      [severity.WARN] = " ",
-      [severity.HINT] = "󰠠 ",
-      [severity.INFO] = " ",
+      [severity.ERROR] = "󰊠 ",
+      [severity.WARN] = "󰊠 ",
+      [severity.HINT] = "󰊠 ",
+      [severity.INFO] = "󰊠 ",
     },
   },
 })
