@@ -34,37 +34,13 @@ return {
         args = { "--interpreter=vscode" },
       }
 
-      local function find_app_port()
-        local dir = vim.fs.root(0, function(name)
-          return name:match("%.csproj$") ~= nil
-        end)
-        if not dir then
-          return nil
-        end
-        local settings_path = dir .. "/Properties/launchSettings.json"
-        if vim.fn.filereadable(settings_path) == 0 then
-          return nil
-        end
-        local content = table.concat(vim.fn.readfile(settings_path), "\n")
-        local port = content:match('"applicationUrl"%s*:%s*"[^"]*://[^:]*:(%d+)')
-        return port and tonumber(port)
-      end
-
+      -- dotnet watch runs the app as the built apphost (<project>/bin/Debug/netX/<Name>); the watch/run wrappers only mention it as arguments.
       local function smart_pick_process()
-        local port = find_app_port()
-        if not port then
-          return require("dap.utils").pick_process({ filter = "dotnet" })
-        end
-
-        -- LISTEN only: clients connected to the port (e.g. a browser tab) would otherwise match too.
-        local output = vim.fn.system({ "lsof", "-ti", "tcp:" .. port, "-sTCP:LISTEN" })
-        local pid = output:match("(%d+)")
-        if pid then
-          return tonumber(pid)
-        end
-
-        vim.notify("No process found on port " .. port, vim.log.levels.WARN)
-        return dap.ABORT
+        return require("dap.utils").pick_process({
+          filter = function(proc)
+            return proc.name:find("/bin/%u%l+/net[%d%.]+/[^/%s]+$") ~= nil
+          end,
+        })
       end
 
       dap.configurations.cs = {
