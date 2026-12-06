@@ -1,21 +1,20 @@
-local HERDR_AGENT_NAME = "claude-" .. vim.fn.fnamemodify(vim.fn.getcwd(), ":t") .. "-" .. vim.fn.getpid()
-local HERDR_SOCKET_PATH = vim.env.HERDR_SOCKET_PATH
-local HERDR_WORKSPACE_ID = vim.env.HERDR_WORKSPACE_ID
-local NVIM_PANE_ID = vim.env.HERDR_PANE_ID
+local CLAUDE_NAME = "claude-" .. vim.fn.fnamemodify(vim.fn.getcwd(), ":t") .. "-" .. vim.fn.getpid()
 
--- A GUI nvim started from a herdr shell inherits HERDR_* without living in that pane.
-local function in_herdr_pane()
-  local ui = vim.api.nvim_list_uis()[1]
-  local client = ui and vim.api.nvim_get_chan_info(ui.chan).client
-  return HERDR_SOCKET_PATH and client and client.name == "nvim-tui"
+-- Focused pane when the last diff opened: the best guess for a /ide-attached Claude, which has no name.
+local diff_claude_pane_id = nil
+
+local function with_env(cmd, env)
+  for key, value in pairs(env) do
+    vim.list_extend(cmd, { "--env", key .. "=" .. value })
+  end
+  return cmd
 end
 
--- The CLI can't focus a pane by ID, so use the socket: one JSON line per connection. nil means no answer.
-local function herdr_call(method, params, on_response)
+local herdr = { name = "herdr", nvim_pane_id = vim.env.HERDR_PANE_ID }
+
+-- The CLI can't focus a pane by ID, so use the socket: one JSON line per connection.
+function herdr.call(method, params, on_response)
   on_response = vim.schedule_wrap(on_response or function() end)
-  if not in_herdr_pane() then
-    return on_response(nil)
-  end
   local pipe = assert(vim.uv.new_pipe())
   local timeout = assert(vim.uv.new_timer())
   local buffered = ""
@@ -30,7 +29,7 @@ local function herdr_call(method, params, on_response)
   timeout:start(1000, 0, function()
     finish(nil)
   end)
-  pipe:connect(HERDR_SOCKET_PATH, function(connect_err)
+  pipe:connect(vim.env.HERDR_SOCKET_PATH or "", function(connect_err)
     if connect_err then
       return finish(nil)
     end
@@ -46,54 +45,123 @@ local function herdr_call(method, params, on_response)
   end)
 end
 
-local function workspace_claudes(on_claudes)
-  herdr_call("agent.list", vim.empty_dict(), function(response)
-    local claudes = {}
+function herdr.claudes(on_claudes)
+  herdr.call("agent.list", vim.empty_dict(), function(response)
+    local claudes, focused_pane_id = {}, nil
     for _, agent in ipairs(response and response.result and response.result.agents or {}) do
-      if agent.agent == "claude" and agent.workspace_id == HERDR_WORKSPACE_ID then
-        table.insert(claudes, agent)
+      if agent.agent == "claude" and agent.workspace_id == vim.env.HERDR_WORKSPACE_ID then
+        table.insert(claudes, { pane_id = agent.pane_id, name = agent.name, seq = agent.state_change_seq })
+        if agent.focused then
+          focused_pane_id = agent.pane_id
+        end
       end
     end
-    on_claudes(claudes)
+    on_claudes(claudes, focused_pane_id)
   end)
 end
 
--- Focused Claude when the last diff opened: the best guess for a /ide-attached Claude, which has no name.
-local diff_claude_pane_id = nil
+function herdr.focus(pane_id)
+  herdr.call("pane.focus", { pane_id = pane_id })
+end
 
--- Prefer the Claude this nvim started, then the one that opened the last diff, then the most recently active.
-local function pick_claude(claudes)
-  local from_diff, latest = nil, nil
-  for _, agent in ipairs(claudes) do
-    if agent.name == HERDR_AGENT_NAME then
-      return agent
-    end
-    if agent.pane_id == diff_claude_pane_id then
-      from_diff = agent
-    end
-    if not latest or (agent.state_change_seq or 0) > (latest.state_change_seq or 0) then
-      latest = agent
-    end
+function herdr.start_cmd(cmd, env)
+  local split_cmd =
+    { "herdr", "pane", "split", "--current", "--direction", "right", "--cwd", vim.fn.getcwd(), "--focus" }
+  local ok, pane_id = pcall(function()
+    return vim.json.decode(vim.fn.system(with_env(split_cmd, env))).result.pane.pane_id
+  end)
+  if not (ok and pane_id) then
+    return nil
   end
-  return from_diff or latest
+  local args = vim.split(cmd, "%s+", { trimempty = true })
+  table.remove(args, 1)
+  local start_cmd = { "herdr", "agent", "start", CLAUDE_NAME, "--kind", "claude", "--pane", pane_id }
+  return #args > 0 and vim.list_extend(start_cmd, { "--", unpack(args) }) or start_cmd
+end
+
+local rex = { name = "rex", nvim_pane_id = vim.env.REX_BLOCK }
+
+function rex.run(args, on_result)
+  on_result = vim.schedule_wrap(on_result or function() end)
+  vim.system(vim.list_extend({ "rex" }, args), { text = true, timeout = 1000 }, function(result)
+    local ok, decoded = pcall(vim.json.decode, result.stdout or "")
+    on_result(result.code == 0 and ok and decoded or nil)
+  end)
+end
+
+-- Rex labels don't follow the foreground program, so an unlabelled Claude is only found via the last diff.
+function rex.claudes(on_claudes)
+  rex.run({ "session", "inspect", "--json" }, function(session)
+    local claudes, focused_pane_id = {}, nil
+    for _, window in ipairs(session and session.windows or {}) do
+      if window.window_id == session.active_window_id then
+        focused_pane_id = window.focused_block_id
+      end
+      for _, layer in ipairs(window.layers or {}) do
+        for _, block in ipairs(layer.blocks or {}) do
+          if vim.startswith(block.label or "", "claude-") or block.block_id == diff_claude_pane_id then
+            table.insert(claudes, { pane_id = block.block_id, name = block.label })
+          end
+        end
+      end
+    end
+    on_claudes(claudes, focused_pane_id)
+  end)
+end
+
+function rex.focus(block_id)
+  rex.run({ "focus", block_id })
+end
+
+function rex.start_cmd(cmd, env)
+  local split_cmd = { "rex", "split", "-b", rex.nvim_pane_id, "--split=right", "-c", vim.fn.getcwd() }
+  vim.list_extend(with_env(split_cmd, env), { "--label", CLAUDE_NAME, "--" })
+  return vim.list_extend(split_cmd, vim.split(cmd, "%s+", { trimempty = true }))
+end
+
+-- herdr panes nested in a Rex pane inherit REX_BLOCK, so the innermost multiplexer wins.
+local mux = vim.env.HERDR_PANE_ID and herdr or rex
+
+-- A GUI nvim started from a herdr or Rex shell inherits its env without living in that pane.
+local function in_pane()
+  local ui = vim.api.nvim_list_uis()[1]
+  local client = ui and vim.api.nvim_get_chan_info(ui.chan).client
+  return mux.nvim_pane_id and client and client.name == "nvim-tui"
+end
+
+local function list_claudes(on_claudes)
+  if not in_pane() then
+    return on_claudes({}, nil)
+  end
+  mux.claudes(on_claudes)
 end
 
 local function claude_pane(on_pane)
-  workspace_claudes(function(claudes)
-    local agent = pick_claude(claudes)
-    on_pane(agent and agent.pane_id)
+  list_claudes(function(claudes)
+    local from_diff, latest = nil, nil
+    for _, claude in ipairs(claudes) do
+      if claude.name == CLAUDE_NAME then
+        return on_pane(claude.pane_id)
+      end
+      if claude.pane_id == diff_claude_pane_id then
+        from_diff = claude
+      end
+      if not latest or (claude.seq or 0) > (latest.seq or 0) then
+        latest = claude
+      end
+    end
+    local claude = from_diff or latest
+    on_pane(claude and claude.pane_id)
   end)
 end
 
--- Runs as a diff opens, so also record which Claude sent it.
+-- Runs as a diff opens, so also record which pane sent it.
 local function neovim_pane(on_pane)
-  workspace_claudes(function(claudes)
-    for _, agent in ipairs(claudes) do
-      if agent.focused then
-        diff_claude_pane_id = agent.pane_id
-      end
+  list_claudes(function(_, focused_pane_id)
+    if focused_pane_id and focused_pane_id ~= mux.nvim_pane_id then
+      diff_claude_pane_id = focused_pane_id
     end
-    on_pane(NVIM_PANE_ID)
+    on_pane(in_pane() and mux.nvim_pane_id)
   end)
 end
 
@@ -104,7 +172,7 @@ local function focus(resolve_pane)
   local generation = focus_generation
   resolve_pane(function(pane_id)
     if pane_id and generation == focus_generation then
-      herdr_call("pane.focus", { pane_id = pane_id })
+      mux.focus(pane_id)
     end
   end)
 end
@@ -147,8 +215,9 @@ return {
           actions = {
             claude_send = function(picker)
               for _, item in ipairs(picker:selected({ fallback = true })) do
-                if item.file then
-                  require("claudecode").send_at_mention(Snacks.picker.util.path(item), nil, nil, "claude_send")
+                local path = item.file and Snacks.picker.util.path(item)
+                if path then
+                  require("claudecode").send_at_mention(path, nil, nil, "claude_send")
                 end
               end
             end,
@@ -167,46 +236,24 @@ return {
   config = function()
     local claudecode = require("claudecode")
 
-    local function open_claude_in_herdr_pane(cmd, env)
-      local extra_args = vim.split(cmd, "%s+", { trimempty = true })
-      table.remove(extra_args, 1)
-
-      local split_cmd = {
-        "herdr",
-        "pane",
-        "split",
-        "--current",
-        "--direction",
-        "right",
-        "--cwd",
-        vim.fn.getcwd(),
-        "--focus",
-      }
-      for key, value in pairs(env) do
-        table.insert(split_cmd, "--env")
-        table.insert(split_cmd, key .. "=" .. value)
-      end
-
-      local ok, pane_id = pcall(function()
-        return vim.json.decode(vim.fn.system(split_cmd)).result.pane.pane_id
-      end)
-      if not (ok and pane_id) then
-        vim.notify("herdr: failed to split a pane for Claude Code", vim.log.levels.ERROR)
+    local function open_claude_in_pane(cmd, env)
+      if not in_pane() then
+        vim.notify("nvim isn't running in a herdr or Rex pane", vim.log.levels.ERROR)
         return { "true" }
       end
-      local start_cmd = { "herdr", "agent", "start", HERDR_AGENT_NAME, "--kind", "claude", "--pane", pane_id }
-      if #extra_args > 0 then
-        table.insert(start_cmd, "--")
-        vim.list_extend(start_cmd, extra_args)
+      local job_cmd = mux.start_cmd(cmd, env)
+      if not job_cmd then
+        vim.notify(mux.name .. ": failed to split a pane for Claude Code", vim.log.levels.ERROR)
+        return { "true" }
       end
-      return start_cmd
+      return job_cmd
     end
 
     claudecode.setup({
       terminal = {
         provider = "external",
         provider_opts = {
-          external_terminal_cmd = open_claude_in_herdr_pane,
+          external_terminal_cmd = open_claude_in_pane,
         },
       },
       diff_opts = {
@@ -261,10 +308,9 @@ return {
     {
       "<leader>ac",
       function()
-        workspace_claudes(function(claudes)
-          local agent = pick_claude(claudes)
-          if agent then
-            herdr_call("pane.focus", { pane_id = agent.pane_id })
+        claude_pane(function(pane_id)
+          if pane_id then
+            mux.focus(pane_id)
           else
             vim.cmd("ClaudeCode")
           end

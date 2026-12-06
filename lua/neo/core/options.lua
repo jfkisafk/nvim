@@ -48,7 +48,11 @@ opt.undodir = os.getenv("HOME") .. "/.vim/undodir"
 opt.undofile = true
 
 -- cursor
-opt.guicursor = "i:block-blinkwait700-blinkoff400-blinkon250"
+if vim.env.REX_BLOCK then
+  opt.guicursor = "a:hor20,i:hor20-blinkwait700-blinkoff400-blinkon250"
+else
+  opt.guicursor = "i:block-blinkwait700-blinkoff400-blinkon250"
+end
 
 -- misc
 opt.isfname:append("@-@")
