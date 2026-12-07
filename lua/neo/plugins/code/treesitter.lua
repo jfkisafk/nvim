@@ -6,6 +6,9 @@ return {
     dependencies = { "LiadOz/nvim-dap-repl-highlights" },
     event = { "BufReadPost", "FileType" },
     init = function()
+      vim.filetype.add({ extension = { mdx = "mdx" } })
+      vim.treesitter.language.register("markdown", "mdx")
+
       vim.api.nvim_create_autocmd("FileType", {
         group = vim.api.nvim_create_augroup("myconfig.treesitter", { clear = true }),
         pattern = { "*" },

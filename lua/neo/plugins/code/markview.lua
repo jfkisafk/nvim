@@ -7,7 +7,7 @@ return {
   },
   opts = {
     preview = {
-      filetypes = { "markdown" },
+      filetypes = { "markdown", "mdx" },
       ignore_buftypes = {},
     },
   },
